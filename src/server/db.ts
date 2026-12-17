@@ -26,16 +26,17 @@ export async function withUser<T>(sub: string, stage: Stage, run: (query: QueryF
   const work = async (queryable: {
     query: (text: string, params?: unknown[]) => Promise<{ rows: unknown[] }>;
   }) => {
+    await queryable.query("set local search_path = public");
     await queryable.query("savepoint role_switch");
     try {
       const role = await queryable.query("select 1 as ok from pg_roles where rolname = 'app_rls'");
       if (role.rows.length === 0) throw new Error("app_rls role is missing");
       await queryable.query("set local role app_rls");
+      await queryable.query("select 1 from settings limit 1");
       await queryable.query("release savepoint role_switch");
     } catch {
       await queryable.query("rollback to savepoint role_switch");
     }
-    await queryable.query("set local search_path = public");
     await queryable.query("select set_config('app.sub', $1, true)", [sub]);
     await queryable.query("select set_config('app.stage', $1, true)", [stageValue]);
     await queryable.query("select set_config('app.role', 'none', true)");

@@ -8,7 +8,7 @@ import { Roster } from "@/components/roster";
 import { Banner, buttonClass, Card, PageTitle, quietClass, Stat, StatusBadge } from "@/components/ui";
 import { groupHoursChart, groupRoster, groupTotals, memberReports, monthReport, orgTotals, outstandingGroups, yearHours } from "@/server/queries";
 import { getViewer, withViewer } from "@/server/session";
-import { remindGroup } from "@/server/actions";
+import { bootstrapSamples, remindGroup } from "@/server/actions";
 
 export default async function HomePage({
   searchParams,
@@ -22,7 +22,10 @@ export default async function HomePage({
   const dict = dictionary(viewer.locale);
   const profile = viewer.profile;
   const period = readPeriod(params, viewer.period);
-  if (profile.role === "admin") return <AdminHome viewer={viewer} dict={dict} period={period} params={params} />;
+  if (profile.role === "admin") {
+    await bootstrapSamples().catch(() => undefined);
+    return <AdminHome viewer={viewer} dict={dict} period={period} params={params} />;
+  }
   if (profile.role === "group_leader") return <LeaderHome viewer={viewer} dict={dict} period={period} params={params} />;
   return <MemberHome viewer={viewer} dict={dict} params={params} />;
 }

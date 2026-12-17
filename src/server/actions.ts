@@ -15,6 +15,7 @@ import {
 } from "@/lib/domain";
 import { withUser, type QueryFn, type Stage } from "@/server/db";
 import { errorCode, type ErrorCode } from "@/server/errors";
+import { ensureSampleData } from "@/server/sample";
 import { correctionInput, groupInput, profileInput, settingsInput } from "@/server/validate";
 
 export type ActionState = { error: ErrorCode } | null;
@@ -96,10 +97,6 @@ export async function setLocale(formData: FormData) {
   redirect(pathFromUrl((await headers()).get("referer")));
 }
 
-export async function submitWelcome(formData: FormData): Promise<void> {
-  await createProfile(formData);
-}
-
 export async function createProfile(prevOrForm: ActionState | FormData, maybeForm?: FormData): Promise<ActionState> {
   const formData = prevOrForm instanceof FormData ? prevOrForm : maybeForm;
   const direct = prevOrForm instanceof FormData;
@@ -113,7 +110,10 @@ export async function createProfile(prevOrForm: ActionState | FormData, maybeFor
     return { error: "invalid_name" };
   }
   const who = await actor();
-  if (!who) return { error: "forbidden" };
+  if (!who) {
+    if (direct) redirect("/welcome?error=forbidden");
+    return { error: "forbidden" };
+  }
   const locale = formData.get("locale") === "es" ? "es" : "en";
   try {
     await withUser(who.sub, who.stage, async (query) => {
@@ -132,9 +132,18 @@ export async function createProfile(prevOrForm: ActionState | FormData, maybeFor
     if (direct) redirect(`/welcome?error=${errorCode(error)}`);
     return { error: errorCode(error) };
   }
+  await ensureSampleData(who.sub, who.stage).catch((error: unknown) => {
+    console.error("group-reports sample", error instanceof Error ? error.message : "failed");
+  });
   const jar = await cookies();
   jar.set("gr_lang", locale, { path: "/", sameSite: "lax", maxAge: 60 * 60 * 24 * 400 });
   redirect("/");
+}
+
+export async function bootstrapSamples() {
+  const who = await actor();
+  if (!who) return;
+  await ensureSampleData(who.sub, who.stage);
 }
 
 export async function saveProfile(_prev: ActionState, formData: FormData): Promise<ActionState> {
