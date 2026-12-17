@@ -96,12 +96,22 @@ export async function setLocale(formData: FormData) {
   redirect(pathFromUrl((await headers()).get("referer")));
 }
 
-export async function createProfile(_prev: ActionState, formData: FormData): Promise<ActionState> {
+export async function submitWelcome(formData: FormData): Promise<void> {
+  await createProfile(formData);
+}
+
+export async function createProfile(prevOrForm: ActionState | FormData, maybeForm?: FormData): Promise<ActionState> {
+  const formData = prevOrForm instanceof FormData ? prevOrForm : maybeForm;
+  const direct = prevOrForm instanceof FormData;
+  if (!formData) return { error: "invalid_name" };
   const parsed = profileInput.safeParse({
     firstName: formData.get("firstName"),
     lastName: formData.get("lastName"),
   });
-  if (!parsed.success) return { error: "invalid_name" };
+  if (!parsed.success) {
+    if (direct) redirect("/welcome?error=invalid_name");
+    return { error: "invalid_name" };
+  }
   const who = await actor();
   if (!who) return { error: "forbidden" };
   const locale = formData.get("locale") === "es" ? "es" : "en";
@@ -119,6 +129,7 @@ export async function createProfile(_prev: ActionState, formData: FormData): Pro
     });
   } catch (error) {
     if (isRedirect(error)) throw error;
+    if (direct) redirect(`/welcome?error=${errorCode(error)}`);
     return { error: errorCode(error) };
   }
   const jar = await cookies();

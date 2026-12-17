@@ -4,7 +4,9 @@ import { cookies } from "next/headers";
 import { dictionary } from "@/lib/i18n";
 import { Installer } from "@/components/installer";
 import { Shell } from "@/components/shell";
+import { databaseCode } from "@/server/db";
 import { getViewer } from "@/server/session";
+import type { Viewer } from "@/server/session";
 import "./globals.css";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +28,22 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const viewer = await getViewer();
+  let viewer: Viewer;
+  try {
+    viewer = await getViewer();
+  } catch (error) {
+    const code = databaseCode(error);
+    return (
+      <html lang="en">
+        <body>
+          <main className="mx-auto max-w-xl px-4 py-16">
+            <h1 className="text-3xl font-semibold">Group Reports could not open your records</h1>
+            <p className="mt-3 text-lg text-muted">Please try again in a moment.{code ? ` Reference ${code}.` : ""}</p>
+          </main>
+        </body>
+      </html>
+    );
+  }
   const locale = viewer.state === "ready" ? viewer.locale : "en";
   const dict = dictionary(locale);
   const theme = (await cookies()).get("gr_theme")?.value === "dark" ? "dark" : undefined;

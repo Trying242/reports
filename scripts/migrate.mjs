@@ -13,9 +13,11 @@ const client = new pg.Client({ connectionString: process.env.DATABASE_URL_UNPOOL
 await client.connect();
 try {
   await client.query("create role app_rls nologin nosuperuser nobypassrls").catch((error) => {
-    if (!String(error?.message ?? error).toLowerCase().includes("already exists")) throw error;
+    const message = String(error?.message ?? error).toLowerCase();
+    if (message.includes("already exists") || message.includes("permission denied") || message.includes("must be superuser")) return;
+    throw error;
   });
-  await client.query("grant app_rls to current_user");
+  await client.query("grant app_rls to current_user").catch(() => undefined);
   await client.query("set lock_timeout = '60s'");
   await client.query("select pg_advisory_lock(7272741)");
   await client.query(

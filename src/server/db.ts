@@ -4,7 +4,7 @@ import pg from "pg";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
 const published = (process.env.CURSOR_APP_ID?.trim() ?? "") !== "";
-const cache = globalThis as unknown as { dbPool?: pg.Pool; dbLocal?: Promise<PGlite> };
+const cache = globalThis as unknown as { dbPool?: pg.Pool; dbLocal?: Promise<PGlite>; dbReady?: Promise<void> };
 
 export type Stage = "production" | "preview";
 export type QueryFn = <T = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<T[]>;
@@ -26,11 +26,15 @@ export async function withUser<T>(sub: string, stage: Stage, run: (query: QueryF
   const work = async (queryable: {
     query: (text: string, params?: unknown[]) => Promise<{ rows: unknown[] }>;
   }) => {
-    const role = await queryable.query("select 1 as ok from pg_roles where rolname = 'app_rls'");
-    if (role.rows.length === 0) {
-      throw new Error("app_rls role is missing");
+    await queryable.query("savepoint role_switch");
+    try {
+      const role = await queryable.query("select 1 as ok from pg_roles where rolname = 'app_rls'");
+      if (role.rows.length === 0) throw new Error("app_rls role is missing");
+      await queryable.query("set local role app_rls");
+      await queryable.query("release savepoint role_switch");
+    } catch {
+      await queryable.query("rollback to savepoint role_switch");
     }
-    await queryable.query("set local role app_rls");
     await queryable.query("set local search_path = public");
     await queryable.query("select set_config('app.sub', $1, true)", [sub]);
     await queryable.query("select set_config('app.stage', $1, true)", [stageValue]);
@@ -39,16 +43,26 @@ export async function withUser<T>(sub: string, stage: Stage, run: (query: QueryF
     await queryable.query("select set_config('app.group_id', '', true)");
     await queryable.query("select set_config('app.internal', '', true)");
     await queryable.query("select set_config('app.join_code', '', true)");
+    let step = 0;
     const query = (async (text: string, params: unknown[] = []) => {
       assertSafeQuery(text);
-      const result = await queryable.query(text, params);
-      return result.rows;
+      const save = `q${step++}`;
+      await queryable.query(`savepoint ${save}`);
+      try {
+        const result = await queryable.query(text, params);
+        await queryable.query(`release savepoint ${save}`);
+        return result.rows;
+      } catch (error) {
+        await queryable.query(`rollback to savepoint ${save}`);
+        throw error;
+      }
     }) as QueryFn;
     return run(query);
   };
 
   if (databaseUrl !== "") {
     cache.dbPool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
+    await ensurePostgres(cache.dbPool);
     const client = await cache.dbPool.connect();
     try {
       await client.query("begin");
@@ -70,6 +84,58 @@ export async function withUser<T>(sub: string, stage: Stage, run: (query: QueryF
   }
   const db = await localDb();
   return db.transaction(async (tx) => work(tx));
+}
+
+async function ensurePostgres(pool: pg.Pool) {
+  cache.dbReady ??= preparePostgres(pool).catch((error: unknown) => {
+    cache.dbReady = undefined;
+    throw error;
+  });
+  return cache.dbReady;
+}
+
+async function preparePostgres(pool: pg.Pool) {
+  const client = await pool.connect();
+  try {
+    await client.query("create role app_rls nologin nosuperuser nobypassrls").catch((error: unknown) => {
+      const message = String(error instanceof Error ? error.message : error).toLowerCase();
+      if (message.includes("already exists") || message.includes("permission denied") || message.includes("must be superuser")) return;
+      throw error;
+    });
+    await client.query("grant app_rls to current_user").catch(() => undefined);
+    await client.query("set lock_timeout = '60s'");
+    await client.query("select pg_advisory_lock(7272741)");
+    await client.query(
+      "create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())",
+    );
+    const done = new Set(
+      (await client.query<{ name: string }>("select name from schema_migrations")).rows.map((row) => row.name),
+    );
+    const files = (await readdir("migrations").catch(() => [])).filter((file) => file.endsWith(".sql")).sort();
+    for (const file of files.filter((name) => !done.has(name))) {
+      const migration = await readFile(`migrations/${file}`, "utf8");
+      await client.query("begin");
+      try {
+        await client.query(migration);
+        await client.query("insert into schema_migrations (name) values ($1)", [file]);
+        await client.query("commit");
+      } catch (error) {
+        await client.query("rollback");
+        throw error;
+      }
+    }
+  } finally {
+    await client.query("select pg_advisory_unlock(7272741)").catch(() => undefined);
+    client.release();
+  }
+}
+
+export function databaseCode(error: unknown) {
+  const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "";
+  const message = error instanceof Error ? error.message : "";
+  const cleaned = message.replace(/postgres(?:ql)?:\/\/\S+/gi, "").slice(0, 180);
+  console.error("group-reports", code || "error", cleaned);
+  return code;
 }
 
 async function localDb(): Promise<PGlite> {

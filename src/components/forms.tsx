@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { createGroup, createProfile, enterHours, joinGroup, saveProfile, saveSettings, submitHours, type ActionState } from "@/server/actions";
+import { createGroup, enterHours, joinGroup, saveProfile, saveSettings, submitHours, type ActionState } from "@/server/actions";
 import { buttonClass, inputClass } from "@/components/ui";
 
 function ErrorLine({ code, errors }: { code: ActionState; errors: Record<string, string> }) {
@@ -10,44 +10,6 @@ function ErrorLine({ code, errors }: { code: ActionState; errors: Record<string,
     <p role="alert" className="rounded-2xl bg-red-50 px-4 py-3 text-red-950 dark:bg-red-950 dark:text-red-50">
       {errors[code.error] ?? errors.generic}
     </p>
-  );
-}
-
-export function WelcomeForm({
-  firstName,
-  lastName,
-  email,
-  locale,
-  errors,
-  labels,
-}: {
-  firstName: string;
-  lastName: string;
-  email: string;
-  locale: "en" | "es";
-  errors: Record<string, string>;
-  labels: { first: string; last: string; email: string; continue: string };
-}) {
-  const [state, action, pending] = useActionState(createProfile, null);
-  return (
-    <form action={action} className="space-y-4">
-      <ErrorLine code={state} errors={errors} />
-      <input type="hidden" name="locale" value={locale} />
-      <label className="block text-base font-semibold" htmlFor="firstName">
-        {labels.first}
-        <input id="firstName" name="firstName" required maxLength={80} defaultValue={firstName} autoComplete="given-name" className={`${inputClass} mt-2`} />
-      </label>
-      <label className="block text-base font-semibold" htmlFor="lastName">
-        {labels.last}
-        <input id="lastName" name="lastName" required maxLength={80} defaultValue={lastName} autoComplete="family-name" className={`${inputClass} mt-2`} />
-      </label>
-      <p className="text-base text-muted">
-        {labels.email}: {email || "—"}
-      </p>
-      <button className={`${buttonClass} w-full text-lg`} disabled={pending}>
-        {labels.continue}
-      </button>
-    </form>
   );
 }
 
